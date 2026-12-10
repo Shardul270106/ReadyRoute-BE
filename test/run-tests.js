@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { io: ioClient } = require('../../Frontend/node_modules/socket.io-client')
 
@@ -62,6 +63,32 @@ function runUnitTests() {
   assert.notEqual(dispNames[0].ward, dispNames[1].ward)
   assert.ok(dispNames.every((d) => d.eligibleForEmergencyDispatch === false))
   console.log('✓ Unit 1: CSV/KML importer, validation, redaction & reconciliation')
+
+  // 1b. Render deployment fallback when source CSV/KML files are absent
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'readyroute-facility-fallback-'))
+  const fixtureSource = path.join(fixtureRoot, 'src')
+  const fixtureData = path.join(fixtureSource, 'data')
+  const emptySourceDir = path.join(fixtureRoot, 'empty-source')
+  fs.mkdirSync(fixtureData, { recursive: true })
+  fs.mkdirSync(emptySourceDir, { recursive: true })
+  fs.copyFileSync(path.join(backendDir, 'src/facilityImporter.js'), path.join(fixtureSource, 'facilityImporter.js'))
+  fs.copyFileSync(path.join(backendDir, 'src/data/facility-reference-fallback.json'), path.join(fixtureData, 'facility-reference-fallback.json'))
+  const previousFacilityDataDir = process.env.FACILITY_DATA_DIR
+  try {
+    process.env.FACILITY_DATA_DIR = emptySourceDir
+    const bundled = require(path.join(fixtureSource, 'facilityImporter.js')).loadFacilityData()
+    assert.equal(bundled.summary.datasetMode, 'BUNDLED_REFERENCE_FALLBACK')
+    assert.equal(bundled.summary.emergencyEligibleHospitals, 26)
+    assert.equal(bundled.emergencyHospitals.length, 26)
+    assert.ok(bundled.allFacilities.every((facility) => facility.contact === undefined))
+  } finally {
+    if (previousFacilityDataDir === undefined) delete process.env.FACILITY_DATA_DIR
+    else process.env.FACILITY_DATA_DIR = previousFacilityDataDir
+    const tempRoot = path.resolve(os.tmpdir()) + path.sep
+    const resolvedFixtureRoot = path.resolve(fixtureRoot)
+    if (resolvedFixtureRoot.startsWith(tempRoot)) fs.rmSync(resolvedFixtureRoot, { recursive: true, force: true })
+  }
+  console.log('✓ Unit 1b: Bundled facility fallback starts without CSV/KML files')
 
   // 2. SMS Parser (Coded, English, Hindi, Marathi, Crew, Invalid)
   assert.equal(parseIncomingSms('').kind, 'INVALID')

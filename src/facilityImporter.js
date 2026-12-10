@@ -8,6 +8,7 @@ const SOURCE_FILES = {
   dispensariesKml: '5bf84c1c-6eea-4cdc-be35-b4755fafc9a3.kml',
   mixedKml: '97f76956-9460-44d6-9264-fffa2bd9dbd2.kml',
 }
+const FALLBACK_REFERENCE_FILE = path.join(__dirname, 'data', 'facility-reference-fallback.json')
 
 // Verified cross-references between CSV _id and hospitals KML OBJECTID_1.
 // Matched explicitly by ward, address, and facility identity rather than name alone.
@@ -51,7 +52,7 @@ function resolveDataDir() {
       return dir
     }
   }
-  throw new Error('Facility CSV/KML source files could not be located. Set FACILITY_DATA_DIR or place the .csv and .kml files in the project root.')
+  return null
 }
 
 function decodeXml(value) {
@@ -265,6 +266,28 @@ function classifyCsvOnlyRow(row) {
 
 function loadFacilityData() {
   const dataDir = resolveDataDir()
+  if (!dataDir) {
+    if (!fs.existsSync(FALLBACK_REFERENCE_FILE)) {
+      throw new Error('Facility CSV/KML source files and the bundled reference snapshot could not be located.')
+    }
+    const fallback = JSON.parse(fs.readFileSync(FALLBACK_REFERENCE_FILE, 'utf8'))
+    const summary = {
+      ...fallback.summary,
+      inputFilesAvailable: false,
+      datasetMode: 'BUNDLED_REFERENCE_FALLBACK',
+      provenance: 'USER_SUPPLIED_REFERENCE',
+      verification: 'UNVERIFIED',
+      contactFieldsRedacted: true,
+    }
+    console.warn('Facility CSV/KML files unavailable; using the bundled, contact-redacted reference snapshot (unverified).')
+    return {
+      allFacilities: fallback.allFacilities,
+      emergencyHospitals: fallback.allFacilities.filter((item) => item.eligibleForEmergencyDispatch),
+      summary,
+      csvRows: [],
+    }
+  }
+
   const csvResult = parseCsvFile(path.join(dataDir, SOURCE_FILES.csv), SOURCE_FILES.csv)
   const kmlHospitals = parseKmlFile(path.join(dataDir, SOURCE_FILES.hospitalsKml), SOURCE_FILES.hospitalsKml, 'hospital')
   const kmlMaternity = parseKmlFile(path.join(dataDir, SOURCE_FILES.maternityKml), SOURCE_FILES.maternityKml, 'maternity')
