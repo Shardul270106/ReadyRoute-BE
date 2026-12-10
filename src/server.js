@@ -182,6 +182,58 @@ async function persist(Model, key, record) {
   }
 }
 
+function recordsWithoutMongoMetadata(records) {
+  return records.map(({ _id, __v, ...record }) => record)
+}
+
+function mergePersistedRecords(current, persisted, currentKey, persistedKey = currentKey) {
+  const persistedByKey = new Map(persisted.map((record) => [record[persistedKey], record]))
+  const merged = current.map((record) => {
+    const saved = persistedByKey.get(record[currentKey])
+    if (!saved) return record
+    persistedByKey.delete(record[currentKey])
+    return { ...record, ...saved }
+  })
+  return merged.concat([...persistedByKey.values()])
+}
+
+async function restorePersistedState() {
+  const [
+    hospitals,
+    ambulances,
+    emergencies,
+    assignments,
+    preAlerts,
+    statusHistory,
+    auditLogs,
+  ] = await Promise.all([
+    models.Hospital.find().lean(),
+    models.Ambulance.find().lean(),
+    models.Emergency.find().lean(),
+    models.DispatchAssignment.find().lean(),
+    models.HospitalPreAlert.find().lean(),
+    models.EmergencyStatusHistory.find().sort({ occurredAt: -1 }).lean(),
+    models.AuditLog.find().sort({ occurredAt: -1 }).limit(2000).lean(),
+  ])
+
+  const savedHospitals = recordsWithoutMongoMetadata(hospitals)
+  const savedAmbulances = recordsWithoutMongoMetadata(ambulances)
+  state.hospitals = mergePersistedRecords(state.hospitals, savedHospitals, 'hospitalId', 'sourceId')
+  state.ambulances = mergePersistedRecords(state.ambulances, savedAmbulances, 'unitCode')
+  state.emergencies = recordsWithoutMongoMetadata(emergencies).sort((a, b) => String(b.updatedAt || b.reportedAt || '').localeCompare(String(a.updatedAt || a.reportedAt || '')))
+  state.assignments = recordsWithoutMongoMetadata(assignments)
+  state.preAlerts = recordsWithoutMongoMetadata(preAlerts)
+  state.statusHistory = recordsWithoutMongoMetadata(statusHistory)
+  state.auditLogs = recordsWithoutMongoMetadata(auditLogs)
+
+  const knownHospitalIds = new Set(savedHospitals.map((hospital) => hospital.sourceId))
+  const knownUnitCodes = new Set(savedAmbulances.map((unit) => unit.unitCode))
+  await Promise.all([
+    ...state.hospitals.filter((hospital) => !knownHospitalIds.has(hospital.hospitalId)).map(persistHospital),
+    ...state.ambulances.filter((unit) => !knownUnitCodes.has(unit.unitCode)).map((unit) => persist(models.Ambulance, 'unitCode', unit)),
+  ])
+}
+
 async function persistHospital(hospital) {
   await persist(models.Hospital, 'sourceId', {
     sourceId: hospital.hospitalId,
@@ -2218,8 +2270,7 @@ async function connectDatabase() {
   try {
     await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 7000 })
     databaseMode = 'mongodb'
-    for (const hospital of state.hospitals) await persistHospital(hospital)
-    for (const unit of state.ambulances) await persist(models.Ambulance, 'unitCode', unit)
+    await restorePersistedState()
     console.log('MongoDB connected; demo records use the configured database.')
   } catch (error) {
     databaseMode = 'memory-demo'
