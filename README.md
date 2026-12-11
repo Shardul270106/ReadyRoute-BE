@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Shardul270106/ReadyRoute/main/public/favicon.svg" width="56" height="56" alt="ReadyRoute heart-pulse favicon" />
+</p>
+
 # ReadyRoute Backend
 
 Node.js and Express API for the ReadyRoute Mumbai 108 emergency-response demonstration. The service coordinates simulated public reports, rule-based priority, ambulance assignment, hospital pre-alerts, tracking, and admin workflows.
